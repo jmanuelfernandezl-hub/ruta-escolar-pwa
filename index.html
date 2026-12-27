@@ -835,6 +835,19 @@ function seguirEnTurno(msg){ hideLock(); avisoTurno(msg); updateLicenseCard(); r
 let lastLicenseCheck = 0;
 let checkingLicense = false;
 let seatReleased = false;   // true mientras el usuario haya liberado el puesto y no haya vuelto a entrar
+// Pide o renueva el puesto. En turno, además pide reservarlo hasta que termine.
+async function pedirPuesto(code){
+  const t = readTurno();
+  const body = { p_code: code, p_session: getDeviceId() };
+  const min = t ? Math.ceil((t.hasta - Date.now()) / 60000) : 0;
+  if(min > 0) body.p_hold_minutes = min;
+  const r = await rpc('use_license', body);
+  const actual = readTurno();
+  if(r && r.ok && min > 0 && actual && actual.hasta === t.hasta){
+    try{ localStorage.setItem(TURNO_KEY, JSON.stringify({ ...actual, reservado: true })); }catch(e){}
+  }
+  return r;
+}
 async function checkLicense(){
   if(checkingLicense || seatReleased) return;
   checkingLicense = true;
@@ -849,7 +862,7 @@ async function checkLicense(){
       return false;
     }
     try{
-      const r = await rpc('use_license', { p_code: lic.code, p_session: getDeviceId() });
+      const r = await pedirPuesto(lic.code);
       if(r && r.ok){
         writeLicense({ ...lic, lastOk: Date.now(), expires_at: r.expires_at, label: r.label, graceHours: r.grace_hours || null });
         hideLock(); avisoTurno(''); updateLicenseCard();
@@ -875,7 +888,8 @@ async function checkLicense(){
       return false;
     }catch(e){
       // Sin conexión o servidor caído: se confía en la última verificación exitosa.
-      if(turnoProtegido()) return seguirEnTurno('');
+      if(turnoProtegido()) return seguirEnTurno(readTurno().reservado ? ''
+        : '⚠ Sin señal: el puesto aún no quedó reservado para todo el turno.');
       const graceH = lic.graceHours || OFFLINE_GRACE_HOURS;
       const ageHours = (Date.now() - (lic.lastOk || 0)) / 3600000;
       const vencida = lic.expires_at && new Date(lic.expires_at) < new Date();
@@ -936,7 +950,7 @@ async function activateWithCode(code){
   btn.disabled = true; errEl.textContent = 'Verificando...';
   try{
     const old = readLicense();
-    const r = await rpc('use_license', { p_code: code, p_session: getDeviceId() });
+    const r = await pedirPuesto(code);
     if(r && r.ok){
       if(old && old.code && normalizeCode(old.code) !== normalizeCode(code)){
         rpc('release_license', { p_code: old.code, p_session: getDeviceId() }).catch(()=>{});
@@ -1010,6 +1024,8 @@ window.iniciarTurno = function(horas, texto){
   try{ localStorage.setItem(TURNO_KEY, JSON.stringify({ hasta: Date.now() + horas * 3600000 })); }
   catch(e){ alert('No se pudo iniciar el turno.'); return; }
   pintarTurno();
+  lastLicenseCheck = 0;
+  touchSeat();   // reserva el puesto de una vez
 };
 async function terminarTurno(){
   if(terminandoTurno) return;
