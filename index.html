@@ -517,6 +517,9 @@ input[type=text]:focus{border-color:var(--accent);}
       <p class="muted" id="licenseStatusText"></p>
       <p class="tiny" id="licenseDeviceText" style="margin-top:6px;"></p>
       <button class="btn btn-ghost btn-block" id="releaseSeatBtn" style="margin-top:10px; display:none;">🔓 Terminar y liberar puesto</button>
+      <p class="tiny" id="turnoText" style="margin-top:12px;"></p>
+      <button class="btn btn-ghost btn-block" style="margin-top:6px;" onclick="iniciarTurno(2/60, '2 minutos')">⏱️ Turno de relevo: prueba de 2 minutos</button>
+      <button class="btn btn-ghost btn-block" style="margin-top:6px;" onclick="iniciarTurno(12, '12 horas')">⏱️ Turno de relevo: 12 horas</button>
     </div>
 
     <div class="card">
@@ -872,6 +875,10 @@ setInterval(()=>{ if(!document.hidden) touchSeat(); }, 5 * 60000);
 // Libera el puesto para que otro conductor pueda usarlo. El código se conserva en este
 // celular: al volver basta tocar «Entrar», sin escribir nada.
 window.releaseSeatAndLock = async function(){
+  if(readTurno()){
+    if(confirm('Estás en turno de relevo. Al terminar se BORRAN todas las rutas de este celular. ¿Continuar?')) await terminarTurno();
+    return;
+  }
   const lic = readLicense();
   let liberado = true;
   if(lic && lic.code){
@@ -951,9 +958,55 @@ function codeFromUrl(){
 }
 
 /* ---------------------------------------------------------
+   TURNO DE RELEVO: al terminar o vencer el plazo se borran
+   las rutas, los recorridos y el código de este celular.
+--------------------------------------------------------- */
+const TURNO_KEY = 'ruta-escolar-turno';
+let terminandoTurno = false;
+function readTurno(){
+  try{ return JSON.parse(localStorage.getItem(TURNO_KEY) || 'null'); }catch(e){ return null; }
+}
+function pintarTurno(){
+  const t = readTurno();
+  document.getElementById('turnoText').textContent = t
+    ? 'Turno de relevo activo. Todo se borra: ' + new Date(t.hasta).toLocaleString()
+    : 'Sin turno de relevo: las rutas se conservan en este celular.';
+}
+window.iniciarTurno = function(horas, texto){
+  if(!confirm(`Al cumplirse ${texto} se BORRARÁN todas las rutas de este celular. ¿Iniciar el turno?`)) return;
+  try{ localStorage.setItem(TURNO_KEY, JSON.stringify({ hasta: Date.now() + horas * 3600000 })); }
+  catch(e){ alert('No se pudo iniciar el turno.'); return; }
+  pintarTurno();
+};
+async function terminarTurno(){
+  if(terminandoTurno) return;
+  terminandoTurno = true;
+  const lic = readLicense();
+  (await loadIndex()).forEach(r=>{
+    localStorage.removeItem(baseKey(r.id));
+    localStorage.removeItem(tripKey(r.id));
+  });
+  [INDEX_KEY, LAST_ROUTE_KEY, LICENSE_STORE, TURNO_KEY].forEach(k=>localStorage.removeItem(k));
+  // Primero se borra; después se avisa al servidor (puede no haber señal).
+  if(lic && lic.code){
+    try{ await rpc('release_license', { p_code: lic.code, p_session: getDeviceId() }); }catch(e){}
+  }
+  location.reload();
+}
+async function revisarTurno(){
+  const t = readTurno();
+  if(t && Date.now() >= t.hasta) await terminarTurno();
+}
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) revisarTurno(); });
+setInterval(revisarTurno, 10000);
+
+/* ---------------------------------------------------------
    INIT
 --------------------------------------------------------- */
 (async function init(){
+  await revisarTurno();
+  if(terminandoTurno) return;
+  pintarTurno();
   const linkCode = codeFromUrl();
   if(linkCode){ activateWithCode(linkCode); } else { checkLicense(); }
   routesIndex = await loadIndex();
