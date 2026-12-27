@@ -440,6 +440,7 @@ input[type=text]:focus{border-color:var(--accent);}
     </div>
     <span class="count-pill" id="stopCountPill">0/30</span>
   </header>
+  <div class="banner" id="turnoAviso" role="status" style="display:none;"></div>
 
   <button class="btn btn-accent btn-block" id="updateBtn" style="display:none; margin-bottom:14px;">⟳ Hay una versión nueva · toca para actualizar</button>
   <button class="btn btn-accent btn-block" id="installAppBtn" style="display:none; margin-bottom:14px;">
@@ -571,7 +572,7 @@ input[type=text]:focus{border-color:var(--accent);}
         <button class="btn btn-ghost btn-sm" id="refreshLocBtn">🎯 Actualizar</button>
       </div>
 
-      <div id="suggestedWrap"></div>
+    <div id="suggestedWrap"></div>
 
       <button class="btn btn-ghost btn-block" style="margin-bottom:14px;" onclick="document.getElementById('releaseSeatBtn').click()">🔓 Terminar y liberar puesto</button>
 
@@ -817,6 +818,20 @@ function updateLicenseCard(){
   dv.textContent = 'ID de este dispositivo: ' + getDeviceId().slice(0, 8);
 }
 
+// Con un turno de relevo en curso y un puesto ya verificado, la mala señal o un
+// «ocupado» no tapan la pantalla: solo avisan. Revocada o vencida sí bloquean.
+function turnoProtegido(){
+  const t = readTurno(), lic = readLicense();
+  return !!(t && Date.now() < t.hasta && lic && lic.code && lic.lastOk &&
+            !(lic.expires_at && new Date(lic.expires_at) < new Date()));
+}
+function avisoTurno(msg){
+  const el = document.getElementById('turnoAviso');
+  el.textContent = msg || '';
+  el.style.display = msg ? 'block' : 'none';
+}
+function seguirEnTurno(msg){ hideLock(); avisoTurno(msg); updateLicenseCard(); return true; }
+
 let lastLicenseCheck = 0;
 let checkingLicense = false;
 let seatReleased = false;   // true mientras el usuario haya liberado el puesto y no haya vuelto a entrar
@@ -837,8 +852,16 @@ async function checkLicense(){
       const r = await rpc('use_license', { p_code: lic.code, p_session: getDeviceId() });
       if(r && r.ok){
         writeLicense({ ...lic, lastOk: Date.now(), expires_at: r.expires_at, label: r.label, graceHours: r.grace_hours || null });
-        hideLock(); updateLicenseCard();
+        hideLock(); avisoTurno(''); updateLicenseCard();
         return true;
+      }
+      // Solo estas tres respuestas invalidan el código. Cualquier otra
+      // (ocupado, demasiados intentos, respuesta rara) lo conserva.
+      const definitivo = !!r && ['invalid','revoked','expired'].includes(r.reason);
+      if(!definitivo && turnoProtegido()){
+        return seguirEnTurno(r && r.reason === 'busy'
+          ? '⚠ Otro celular tiene este puesto. Tu turno sigue; avisa a quien administra la app.'
+          : '⚠ No se pudo verificar el puesto. Tu turno sigue.');
       }
       if(r && r.reason === 'busy'){
         // Conserva el código para poder reintentar sin volver a escribirlo.
@@ -846,12 +869,13 @@ async function checkLicense(){
         updateLicenseCard();
         return false;
       }
-      writeLicense(null);
-      showLock(reasonText(r && r.reason));
+      if(definitivo){ writeLicense(null); avisoTurno(''); }
+      showLock(reasonText(r && r.reason), '', definitivo ? undefined : lic.code);
       updateLicenseCard();
       return false;
     }catch(e){
       // Sin conexión o servidor caído: se confía en la última verificación exitosa.
+      if(turnoProtegido()) return seguirEnTurno('');
       const graceH = lic.graceHours || OFFLINE_GRACE_HOURS;
       const ageHours = (Date.now() - (lic.lastOk || 0)) / 3600000;
       const vencida = lic.expires_at && new Date(lic.expires_at) < new Date();
@@ -900,6 +924,10 @@ document.getElementById('releaseSeatBtn').addEventListener('click', ()=>{
 
 function normalizeCode(c){ return String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,''); }
 
+function mismoPuestoEnTurno(code){
+  return turnoProtegido() && normalizeCode(readLicense().code) === normalizeCode(code);
+}
+
 async function activateWithCode(code){
   const input = document.getElementById('lockCodeInput');
   const errEl = document.getElementById('lockError');
@@ -919,9 +947,13 @@ async function activateWithCode(code){
       hideLock(); updateLicenseCard();
       return true;
     }
+    if(!['invalid','revoked','expired'].includes(r && r.reason) && mismoPuestoEnTurno(code)){
+      return seguirEnTurno('⚠ No se pudo verificar el puesto. Tu turno sigue.');
+    }
     showLock(null, reasonText(r && r.reason, r && r.free_at), code);
     return false;
   }catch(e){
+    if(mismoPuestoEnTurno(code)) return seguirEnTurno('');
     showLock(null, 'No se pudo conectar. Revisa tu internet e inténtalo de nuevo.', code);
     return false;
   }finally{ btn.disabled = false; }
@@ -973,6 +1005,7 @@ function pintarTurno(){
     : 'Sin turno de relevo: las rutas se conservan en este celular.';
 }
 window.iniciarTurno = function(horas, texto){
+  if(readTurno()){ alert('Ya hay un turno en curso. Para empezar otro, termina primero el actual.'); return; }
   if(!confirm(`Al cumplirse ${texto} se BORRARÁN todas las rutas de este celular. ¿Iniciar el turno?`)) return;
   try{ localStorage.setItem(TURNO_KEY, JSON.stringify({ hasta: Date.now() + horas * 3600000 })); }
   catch(e){ alert('No se pudo iniciar el turno.'); return; }
@@ -1227,7 +1260,18 @@ document.getElementById('geocodeAllBtn').addEventListener('click', async ()=>{
 /* ---------------------------------------------------------
    TRIP VIEW
 --------------------------------------------------------- */
+function descartarRecorridoViejo(){
+  if(!trip || new Date(trip.startedAt).toDateString() === new Date().toDateString()) return false;
+  trip = null;
+  saveTrip(currentRouteId, null);
+  return true;
+}
+document.addEventListener('visibilitychange', ()=>{
+  if(!document.hidden && descartarRecorridoViejo()) renderTripView();
+});
+
 function renderTripView(){
+  descartarRecorridoViejo();
   const geocoded = base.stops.filter(s=>s.lat);
   const emptyEl = document.getElementById('tripEmptyState');
   const notStartedEl = document.getElementById('tripNotStarted');
