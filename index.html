@@ -570,13 +570,7 @@ input[type=text]:focus{border-color:var(--accent);}
 
       <div id="suggestedWrap"></div>
 
-      <div class="row-btns" style="margin-bottom:4px;">
-        <button class="btn btn-ghost" id="fullRouteMapsBtn" style="flex:1;">🗺️ Ver tramo restante sin zigzag (Google Maps)</button>
-      </div>
-      <p class="tiny" style="margin:0 0 14px; line-height:1.5;">
-        Calcula el camino completo de las paradas pendientes de una sola vez, para evitar retrocesos.
-        Se abre en Google Maps (no en Waze) solo para este tramo — tu recorrido y el orden fijo no cambian.
-      </p>
+      <button class="btn btn-ghost btn-block" style="margin-bottom:14px;" onclick="document.getElementById('releaseSeatBtn').click()">🔓 Terminar y liberar puesto</button>
 
       <div class="section-title">Orden del recorrido (fijo)</div>
       <div class="timeline" id="timelineList"></div>
@@ -1814,36 +1808,6 @@ document.getElementById('installAppBtn').addEventListener('click', async ()=>{
 });
 window.addEventListener('appinstalled', ()=>{
   document.getElementById('installAppBtn').style.display = 'none';
-});
-
-/* ---------------------------------------------------------
-   RUTA CONTINUA SIN ZIGZAG (Google Maps, multi-parada)
-   Waze no admite paradas intermedias en su enlace de navegación:
-   solo puede recibir UN destino a la vez, así que cada tramo se
-   calcula sin saber qué sigue después. Google Maps sí permite
-   pasar varias paradas en un solo enlace y calcula el camino
-   completo de una vez, respetando el orden que le demos
-   (no lo reordena) — eso es lo que evita el zigzag.
---------------------------------------------------------- */
-document.getElementById('fullRouteMapsBtn').addEventListener('click', ()=>{
-  const pending = trip.stops.filter(s=>s.status==='pending');
-  if(pending.length === 0){ alert('No quedan paradas pendientes en el recorrido de hoy.'); return; }
-
-  const origin = currentPos ? `${currentPos.lat},${currentPos.lon}` : `${pending[0].lat},${pending[0].lon}`;
-  const destination = pending[pending.length - 1];
-  const waypoints = pending.slice(0, -1); // todas menos la última (que es el destino final)
-
-  if(waypoints.length > 23){
-    alert('Google Maps admite hasta 25 puntos por enlace. Con tantas paradas pendientes, mejor navega en tramos más cortos.');
-    return;
-  }
-
-  let url = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}` +
-            `&destination=${destination.lat},${destination.lon}&travelmode=driving`;
-  if(waypoints.length){
-    url += '&waypoints=' + waypoints.map(w=>`${w.lat},${w.lon}`).join('|');
-  }
-  window.location.href = url;
 });
 
 /* ---------------------------------------------------------
