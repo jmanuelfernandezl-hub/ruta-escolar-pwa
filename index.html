@@ -719,7 +719,7 @@ function rid(){ return 'r' + Math.random().toString(36).slice(2,9); }
    La app NUNCA lee las tablas: solo llama a use_license / release_license
    con el código y un ID aleatorio de este celular; el servidor responde
    ok / busy / revoked / expired / invalid.
-   El puesto se "presta" por 60 minutos desde el último movimiento y se
+   El puesto se "presta" por 2 horas desde el último movimiento y se
    renueva solo mientras usas la app. Se libera con el botón
    «Terminar y liberar puesto» o, si te olvidas, al vencer ese plazo.
    Ojo: el código de la app es público, así que esto frena a usuarios
@@ -728,7 +728,7 @@ function rid(){ return 'r' + Math.random().toString(36).slice(2,9); }
 const SUPABASE_URL = 'https://tfdmwnwrzxluintpjdrl.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_Y0IYniAYnz6OKPBG8--ewg_X8kS3fEK'; // clave pública por diseño
 const LICENSE_ENFORCE = true;      // false = modo abierto (no bloquea a nadie)
-const OFFLINE_GRACE_HOURS = 12;    // horas que funciona sin poder verificar (mala señal, etc.)
+const OFFLINE_GRACE_HOURS = 12;     // horas que funciona sin poder verificar (mala señal, etc.)
 const RENEW_MINUTES = 2;           // no renueva más seguido que esto
 const CONTACT_TEXT = 'Pide el código de tu puesto a quien administra la app.';
 const LICENSE_STORE = 'ruta-escolar-license-v2';
@@ -887,7 +887,7 @@ window.releaseSeatAndLock = async function(){
   seatReleased = true;
   showLock(liberado
     ? 'Puesto liberado. Cuando vuelvas a usar la app, toca «Entrar».'
-    : 'No hubo conexión para avisar al servidor: el puesto se liberará solo en menos de una hora. Cuando vuelvas, toca «Entrar».',
+    : 'No hubo conexión para avisar al servidor: el puesto se liberará solo en máximo 2 horas. Cuando vuelvas, toca «Entrar».',
     '', lic && lic.code);
   updateLicenseCard();
 };
